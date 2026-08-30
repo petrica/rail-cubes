@@ -13,7 +13,7 @@
  *                  the identity orientation, or the loop can never join up
  */
 
-import { COMPOSE, INVERSE, ROTS, add, cellKey, frame, l1, mulM, rotIndexOf, transM, type V3 } from './math';
+import { COMPOSE, INVERSE, ROTS, add, cellKey, frame, l1, mulM, rotIndexOf, sub, transM, type V3 } from './math';
 import { BOX_INVENTORY, PIECES, PIECE_IDS, type PieceId } from './pieces';
 import { START, type Step, bbox, expand } from './track';
 import { TABLE } from './tables';
@@ -146,11 +146,12 @@ function sampleInventory(
   // and those almost never close.
   let steps = targetSteps;
 
-  // the crossing is expensive to satisfy, so only occasionally and only on
-  // loops long enough to have somewhere to cross
-  if (box.F > 0 && targetSteps >= 14 && rand() < 0.12) {
-    sub.F = 1;
-    steps -= 2;
+  // A crossing costs two steps and forces the track back through one cube, so
+  // only on loops long enough to have somewhere to cross.
+  if (box.F > 0 && targetSteps >= 16) {
+    const want = rand();
+    sub.F = want < 0.18 ? Math.min(2, box.F) : want < 0.42 ? 1 : 0;
+    steps -= sub.F * 2;
   }
 
   // Clamp the turn count to what the box can actually supply, and to what the
@@ -202,6 +203,9 @@ interface Pending {
   rot: number; // the placed F's own rotation
   lane: number;
   entryRot: number; // the orientation a train must arrive in to use this lane
+  exitCell: V3; // where the train lands after taking this lane
+  /** step index by which this lane must have been taken */
+  deadline: number;
 }
 
 interface Attempt {
@@ -238,6 +242,46 @@ function runAttempt(opts: GenOptions, rand: () => number, targetSteps: number, o
 
   const startKey = cellKey(START.cell);
 
+  /** cheapest a leg can be: L1 distance in steps, and turns to re-orient */
+  const legSteps = (from: V3, fromRot: number, to: V3, toRot: number) =>
+    Math.max(Math.ceil(l1(sub(to, from)) / 3), MIN_TURNS[COMPOSE[INVERSE[fromRot]][toRot]]);
+  const legDist = (from: V3, to: V3) => l1(sub(to, from));
+
+  /**
+   * Lower bound on the steps and the travel still required: visit every unused
+   * crossing lane in some order, then return to the start. Enumerated exactly
+   * for up to two pending lanes, which is all a normal box can produce at once.
+   */
+  const routeBound = (cur: Cur): { steps: number; dist: number } | null => {
+    if (pending.length === 0) {
+      return { steps: legSteps(cur.cell, cur.rot, START.cell, IDENTITY_ROT), dist: legDist(cur.cell, START.cell) };
+    }
+    const orders: Pending[][] =
+      pending.length === 1
+        ? [pending]
+        : pending.length === 2
+          ? [[pending[0], pending[1]], [pending[1], pending[0]]]
+          : [pending];
+    let best: { steps: number; dist: number } | null = null;
+    for (const order of orders) {
+      let steps = 0;
+      let dist = 0;
+      let cell = cur.cell;
+      let rot = cur.rot;
+      for (const p of order) {
+        steps += legSteps(cell, rot, p.origin, p.entryRot) + 1; // + the lane itself
+        dist += legDist(cell, p.origin) + 1;
+        cell = p.exitCell;
+        rot = p.entryRot; // a crossing lane is straight, so the orientation is unchanged
+      }
+      steps += legSteps(cell, rot, START.cell, IDENTITY_ROT);
+      dist += legDist(cell, START.cell);
+      if (!best || steps < best.steps) best = { steps, dist };
+    }
+    return best;
+  };
+
+
   type Cand = { kind: 'place'; id: PieceId; lane: number } | { kind: 'reuse'; index: number };
 
   const dfs = (cur: Cur): boolean => {
@@ -255,12 +299,30 @@ function runAttempt(opts: GenOptions, rand: () => number, targetSteps: number, o
 
     const k = targetSteps - placed;
     if (k <= 0) return false;
-    // can the steps we have left still carry us home?
-    if (l1(cur.cell) > maxReach(k)) return false;
-    // can they still undo our orientation?
+
+    // Route bound. The loop still has to visit every unused crossing lane AND
+    // get home, so the bound is over the whole remaining ROUTE, not just the
+    // distance back to the start. Without this the search places a crossing and
+    // then wanders, only ever picking up its second lane by coincidence - which
+    // is why two crossings were never found.
+    const route = routeBound(cur);
+    if (route === null) return false;
+    if (route.steps > k) return false;
+    if (route.dist > maxReach(k - pending.length)) return false;
+
+    // Deadlines. When a crossing goes down, the search commits to coming back
+    // for its second lane within a set number of steps. Without that commitment
+    // the walk has no reason to ever return, and only picks the lane up by
+    // coincidence - which is why two crossings were never found.
+    for (let i = 0; i < pending.length; i++) {
+      const p = pending[i];
+      if (placed + legSteps(cur.cell, cur.rot, p.origin, p.entryRot) > p.deadline) return false;
+    }
+
+    // can the remaining turns still undo our orientation?
     const need = MIN_TURNS[INVERSE[cur.rot]];
     if (need > Math.min(turnsLeft, k)) return false;
-    // Every remaining turn has to be used, and turn count parity is invariant,
+    // Every remaining turn has to be used, and turn-count parity is invariant,
     // so a leftover of odd size can never compose back to the identity.
     if (exactTurns && (turnsLeft - need) % 2 === 1) return false;
 
@@ -278,9 +340,31 @@ function runAttempt(opts: GenOptions, rand: () => number, targetSteps: number, o
       if (id === 'F' && k < 2) continue;
       for (let lane = 0; lane < PIECES[id].lanes.length; lane++) placeable.push({ kind: 'place', id, lane });
     }
-    // Weighted random ordering without replacement (exponential race): heavier
-    // pieces tend to come first, but every ordering stays reachable.
-    const keyed = placeable.map((c) => ({ c, k: -Math.log(Math.max(1e-9, rand())) / weightOf(c.id) }));
+    // Candidate ordering. With slack to spare we shuffle by weight (exponential
+    // race: heavier pieces tend to come first, every ordering stays reachable)
+    // so the tracks stay varied. As the slack runs out we switch to steering -
+    // ordering by how much closer each candidate leaves us to the rest of the
+    // route. Random ordering alone will not thread a train back onto a crossing's
+    // second lane; that needs aiming.
+    const slack = k - route.steps;
+    let urgent = false;
+    for (let i = 0; i < pending.length; i++) {
+      if (pending[i].deadline - placed <= 8) { urgent = true; break; }
+    }
+    const steering = slack <= 6 || urgent;
+    const keyed = placeable.map((c) => {
+      const noise = -Math.log(Math.max(1e-9, rand())) / weightOf(c.id);
+      if (!steering) return { c, k: noise };
+      const tab = TABLE[c.id][c.lane];
+      const rot = COMPOSE[cur.rot][tab.entryInv];
+      const after: Cur = {
+        cell: add(cur.cell, tab.next[rot]),
+        key: cur.key + tab.nextKey[rot],
+        rot: COMPOSE[cur.rot][tab.delta],
+      };
+      const rb = routeBound(after);
+      return { c, k: (rb ? rb.steps : 99) * 2 + noise * 0.6 };
+    });
     keyed.sort((x, y) => x.k - y.k);
     for (const e of keyed) cands.push(e.c);
 
@@ -336,12 +420,15 @@ function runAttempt(opts: GenOptions, rand: () => number, targetSteps: number, o
 
       if (cand.id === 'F') {
         const other = 1 - cand.lane;
+        const otherTab = TABLE.F[other];
         pending.push({
           origin: cur.cell,
           originKey: cur.key,
           rot,
           lane: other,
-          entryRot: COMPOSE[rot][INVERSE[TABLE.F[other].entryInv]],
+          entryRot: COMPOSE[rot][INVERSE[otherTab.entryInv]],
+          exitCell: add(cur.cell, otherTab.next[rot]),
+          deadline: placed + 4 + Math.floor(rand() * 16),
         });
       }
 
@@ -522,5 +609,18 @@ export function oddTurnCount(counts: Record<PieceId, number>): boolean {
 
 /** Human-readable sequence, e.g. "C -> C -> D -> F(1) -> A -> F(2)". */
 export function sequenceOf(steps: Step[]): string {
-  return steps.map((s) => (s.piece === 'F' ? (s.reuse ? 'F₂' : 'F₁') : s.piece)).join(' → ');
+  return steps.map((s, i) => crossingLabel(steps, i) ?? s.piece).join(' → ');
+}
+
+/** e.g. "F1a" - first crossing, first pass. Null for anything that is not an F. */
+export function crossingLabel(steps: Step[], index: number): string | null {
+  const step = steps[index];
+  if (step.piece !== 'F') return null;
+  const key = step.origin.join(',');
+  const order: string[] = [];
+  for (const s of steps) {
+    if (s.piece === 'F' && !s.reuse) order.push(s.origin.join(','));
+  }
+  const which = order.indexOf(key) + 1;
+  return `F${which}${step.reuse ? 'b' : 'a'}`;
 }

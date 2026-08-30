@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { PIECES, PIECE_IDS } from '../core/pieces';
-import { sequenceOf } from '../core/search';
+import { crossingLabel, sequenceOf } from '../core/search';
 import type { SavedTrack } from '../core/storage';
 import { Thumbnail } from './Thumbnail';
 import { Viewer } from './Viewer';
@@ -36,8 +36,11 @@ export function Library({
               {open.steps.map((s, i) => (
                 <li key={i}>
                   <span className="swatch" style={{ background: PIECES[s.piece].color }} />
-                  <b>{s.piece}</b>
-                  <span>{PIECES[s.piece].name}{s.reuse ? ' — second pass' : ''}</span>
+                  <b>{crossingLabel(open.steps, i) ?? s.piece}</b>
+                  <span>
+                    {PIECES[s.piece].name}
+                    {s.piece === 'F' ? (s.reuse ? ' — second pass' : ' — first pass') : ''}
+                  </span>
                 </li>
               ))}
             </ol>

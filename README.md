@@ -106,15 +106,8 @@ the circles stop closing.
 
 The box is 9 A, 8 B, 10 C, 34 D, 3 E, 2 F — 66 pieces.
 
-- **All 64 non-crossing pieces close into a single loop**, found in well under a
-  second (`11x10x18`).
-- **The crossing works.** A 39-piece loop that runs through an F twice validates
-  fine. It needs four same-handed turns per lobe of the figure-eight, which this
-  box can supply.
-- **Using literally everything, crossings included, was not found** — 65 or 66
-  pieces defeated ~25s of search per seed. Not proven impossible, just hard: the
-  track has to come back through each crossing cube in exactly the right cell,
-  heading and roll, twice over.
+**All 66 pieces close into a single loop, both crossings included** — found in
+about 1.5s, 10 seeds out of 10. Sizes come out around `11x9x13`.
 
 ### The parity rule
 
@@ -124,3 +117,25 @@ A+B+C+E can never close, and the app says so instantly instead of searching. The
 same fact is a prune inside the search: whenever the turn budget is fixed, a
 remaining count of the wrong parity is cut immediately, which halves the tree at
 every node.
+
+### Why crossings needed special handling
+
+A crossing is the only piece the track passes through twice, so the loop has to
+come back through that one cube in exactly the right cell, heading and roll. The
+first version of the search *placed* an F and then carried on walking, picking up
+its second lane only if it happened to wander back onto it. One crossing was
+occasionally found by luck; two were never found at all, at any budget.
+
+Three changes fixed it, in order of how much they mattered:
+
+1. **Deadlines.** When a crossing goes down, the search commits to returning for
+   its second lane within a set number of steps, and that commitment is a hard
+   prune. This is what actually cracked it — without a deadline the walk has no
+   reason ever to go back.
+2. **A route bound.** The remaining-distance test now covers the whole remaining
+   route — visit every unused crossing lane *and* get home — instead of just the
+   distance back to the start.
+3. **Steering.** When slack runs low or a deadline is near, candidates are
+   ordered by how much closer they leave the train to the rest of the route,
+   rather than shuffled. Random ordering will not thread a train back onto a
+   specific lane; that needs aiming.
