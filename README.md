@@ -8,7 +8,9 @@ The toy is sold under several names — **Rail Cubes**, **Creative Rail Cubes**,
 rack rail on one face, which clip together in any orientation so a loop can climb,
 drop and turn through three dimensions.
 
-![The generator screen, showing a 46-piece loop with the train on it](screenshot.jpg)
+**▶ Try it: [rail-cubes.netlify.app](https://rail-cubes.netlify.app/)**
+
+[![The generator screen, showing a 46-piece loop with the train on it](screenshot.jpg)](https://rail-cubes.netlify.app/)
 
 *A 46-piece loop, 12x14x9, found in 260ms. Set the inventory on the left, pick a
 size and character, and Generate until you like one.*
@@ -74,6 +76,8 @@ track passes through it twice: `F1a` is the first pass through crossing 1 and
 | `scripts/cli.ts` | Headless generator and the geometry self-test |
 
 ## Deploying
+
+Live at **<https://rail-cubes.netlify.app/>**.
 
 Configured for Netlify in `netlify.toml`, so there is nothing to fill in in the
 dashboard — connect the repository and it picks up the build command, the publish
