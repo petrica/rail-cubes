@@ -3,6 +3,11 @@
 Discovers closed loops that can actually be built from a box of 3D track pieces,
 and shows them in an interactive 3D viewer.
 
+![The generator screen, showing a 46-piece loop with the train on it](screenshot.jpg)
+
+*A 46-piece loop, 12x14x9, found in 260ms. Set the inventory on the left, pick a
+size and character, and Generate until you like one.*
+
 ```bash
 npm install
 npm run dev      # app on http://localhost:5175
