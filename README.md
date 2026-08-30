@@ -127,6 +127,40 @@ Measured over 12 generated tracks, that corner is occupied by another piece in
 the train's swept volume into a 4×4×4 sub-grid per cube and running the search on
 bitsets: roughly 5–10x slower for that 1.6%. Not worth it yet.
 
+## Train motion
+
+The train is driven by **arc length**, not by rail-sample index. `railPath`
+samples every piece the same number of times, but the pieces are not the same
+length:
+
+| piece | rail arc length |
+|---|---|
+| D straight, F crossing | 1.00 |
+| C climb, E drop | 1.57 |
+| A / B curve | 2.36 |
+
+Stepping sample-by-sample therefore gives each piece the same time budget, so the
+train sprints through the big curves at 2.36x the speed of a straight. The viewer
+builds a cumulative-length table over the loop and advances a *distance* each
+frame, interpolating within whichever segment that distance lands in. The motion
+is smooth rather than snapping between samples, and the speed slider means the
+same thing (cubes per second) whatever size the track is.
+
+There is a second, subtler correction on top of that: those distances are
+measured along the path the train's **body** travels, not the rail. The body sits
+0.35 cubes above the rail, so on a pitch curve it sweeps a different radius:
+
+| piece | rail arc | body arc | apparent speed if paced off the rail |
+|---|---|---|---|
+| D straight | 1.00 | 1.00 | 1.00x |
+| A / B curve | 2.36 | 2.36 | 1.00x |
+| C climb (body inside the arc) | 1.57 | 1.02 | 0.65x |
+| E drop (body outside the arc) | 1.57 | 2.12 | **1.35x** |
+
+Yaw curves are unaffected because their rotation axis is vertical, so the body
+stays at the rail's own radius. Pacing off the body path instead levels all five
+to the same measured speed.
+
 ## The train
 
 `src/ui/trainGeometry.ts` builds the loco as one parametric loft: a rounded

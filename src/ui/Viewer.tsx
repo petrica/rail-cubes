@@ -13,6 +13,9 @@ import { buildTrain } from './trainGeometry';
  */
 const toThree = (v: V3) => new THREE.Vector3(v[0], v[2], -v[1]);
 
+/** Height of the centre of the train's body above the rail surface. */
+const RIDE_HEIGHT = 0.35;
+
 /** The same map as a matrix, for transforming whole meshes. */
 const AXIS = new THREE.Matrix4().set(
   1, 0, 0, 0,
@@ -116,6 +119,32 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
     // rail centreline
     const path = railPath(steps, 14);
     const points = path.map((s) => toThree(s.p).addScaledVector(toThree(s.up), -0.05));
+
+    // Arc-length table for the train's motion.
+    //
+    // Two separate corrections live here. First, every piece is sampled the same
+    // number of times but they are NOT the same length - a big curve is 2.36
+    // cubes against a straight's 1.0 - so stepping sample-by-sample makes the
+    // train sprint through curves.
+    //
+    // Second, the distances are measured along the path the train's BODY
+    // travels, not the rail. On a pitch curve the body is offset from the rail
+    // along the rotation axis' perpendicular, so it sweeps a different radius:
+    // on an E drop it rides the outside and covers 1.35x the rail's arc, on a C
+    // climb it rides the inside and covers 0.65x. Pacing off the rail leaves the
+    // train visibly quick through drops and sluggish through climbs. (Yaw curves
+    // are unaffected - their axis is vertical, so the body stays at the rail's
+    // own radius.)
+    const ride = path.map((s) => {
+      const p = toThree(s.p);
+      const up = toThree(s.up).normalize();
+      return { p, up, body: p.clone().addScaledVector(up, RIDE_HEIGHT) };
+    });
+    const cumulative: number[] = [0];
+    for (let i = 1; i <= ride.length; i++) {
+      cumulative[i] = cumulative[i - 1] + ride[i - 1].body.distanceTo(ride[i % ride.length].body);
+    }
+    const loopLength = cumulative[ride.length] || 1;
     let curve: THREE.CatmullRomCurve3 | null = null;
     if (points.length > 3) {
       curve = new THREE.CatmullRomCurve3(points, true, 'catmullrom', 0.02);
@@ -191,27 +220,47 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
     ro.observe(el);
 
     // ---- loop --------------------------------------------------------------
-    let t = 0;
+    /** cubes per second at speed 1 */
+    const CRUISE = 2.2;
+    let travelled = 0;
     let raf = 0;
     let prev = performance.now();
+    // scratch vectors, reused every frame
+    const spot = new THREE.Vector3();
+    const railUp = new THREE.Vector3();
+    const nose = new THREE.Vector3();
+    const side = new THREE.Vector3();
+
     const tick = (now: number) => {
       const dt = Math.min(0.1, (now - prev) / 1000);
       prev = now;
       const s = state.current;
-      if (s.running && path.length) t = (t + dt * s.speed * 0.06) % 1;
-      if (path.length) {
-        const i = Math.min(path.length - 1, Math.max(0, Math.floor(t * path.length) % path.length));
-        const sample = path[i];
-        const next = path[(i + 1) % path.length];
-        const pos = toThree(sample.p);
-        const up = toThree(sample.up).normalize();
-        const fwd = toThree(next.p).sub(pos);
-        if (fwd.lengthSq() > 1e-9) {
+      if (s.running && ride.length) {
+        travelled = (travelled + dt * s.speed * CRUISE) % loopLength;
+      }
+      if (ride.length > 1) {
+        // find the segment holding this distance, then interpolate within it
+        let lo = 0;
+        let hi = ride.length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >> 1;
+          if (cumulative[mid] <= travelled) lo = mid;
+          else hi = mid;
+        }
+        const a = ride[lo];
+        const b = ride[(lo + 1) % ride.length];
+        const span = cumulative[lo + 1] - cumulative[lo];
+        const f = span > 1e-9 ? (travelled - cumulative[lo]) / span : 0;
+
+        spot.lerpVectors(a.p, b.p, f);
+        railUp.lerpVectors(a.up, b.up, f).normalize();
+        nose.subVectors(b.p, a.p);
+        if (nose.lengthSq() > 1e-9) {
           // square the heading against the rail normal, then build the basis:
           // local +X is the nose, +Y is the train's left, +Z is up
-          fwd.addScaledVector(up, -fwd.dot(up)).normalize();
-          const left = up.clone().cross(fwd).normalize();
-          train.matrix.makeBasis(fwd, left, up).setPosition(pos);
+          nose.addScaledVector(railUp, -nose.dot(railUp)).normalize();
+          side.crossVectors(railUp, nose).normalize();
+          train.matrix.makeBasis(nose, side, railUp).setPosition(spot);
         }
       }
       plasticGroup.visible = s.showPlastic;
