@@ -1,7 +1,12 @@
-# 3D Tracks
+# Rail Cubes
 
-Discovers closed loops that can actually be built from a box of 3D track pieces,
-and shows them in an interactive 3D viewer.
+Discovers closed loops that can actually be built from a box of Rail Cubes track
+pieces, and shows them in an interactive 3D viewer.
+
+The toy is sold under several names — **Rail Cubes**, **Creative Rail Cubes**,
+**DIY Cube Track** — but it is the same set: cube-shaped track pieces with a
+rack rail on one face, which clip together in any orientation so a loop can climb,
+drop and turn through three dimensions.
 
 ![The generator screen, showing a 46-piece loop with the train on it](screenshot.jpg)
 
@@ -12,11 +17,93 @@ size and character, and Generate until you like one.*
 npm install
 npm run dev      # app on http://localhost:5175
 npm run verify   # geometry self-test + generate & validate 20 tracks
+npm run cli      # generate one track headlessly (--seed N, --all, --adventure 0..1)
 ```
 
 Note that searches are several times slower under `npm run dev` than in a built
 app — the worker runs as unbundled modules there. Judge speed from
 `npm run build && npm run preview`, where a generate is typically 1–2s.
+
+## Using it
+
+Two screens, switched from the header.
+
+**Generate** searches for a loop and shows it.
+
+| control | what it does |
+|---|---|
+| Inventory | How many of each piece you own. Defaults to what is in the box; "reset to what is in the box" puts it back. |
+| Use every piece | Demand a loop that consumes the whole inventory. Off by default, since it is a much harder search. |
+| Minimum pieces | Floor on the loop length when *Use every piece* is off. |
+| Character | Small and simple at one end, big and twisty at the other. It drives both the target length and which pieces the search reaches for first. |
+| Seed | Shown for every result. Type one back in and press **Rebuild seed** to get the same track again. |
+
+**Library** keeps the tracks you saved, with an isometric thumbnail each. Open
+one for a bigger view and a numbered **build order** — the list to follow with
+the real pieces in front of you. Titles are editable. Tracks are stored in the
+browser, so they stay on the machine you saved them on.
+
+### Viewer controls
+
+- **Drag** to rotate the model.
+- **Scroll**, the **+ / −** buttons, or trackpad pinch to zoom; **⤢** re-frames the track.
+- **Track pieces** toggles the plastic, leaving just the rail line.
+- **Train clearance cubes** shows the space the train body sweeps — useful for
+  seeing why two runs cannot be packed closer.
+- **Run the train** and **Speed** drive the loco round the loop.
+
+### Reading a result
+
+The chips under the viewer give piece count, cube count, bounding box, turns and
+height, and flag whether the loop uses a crossing. Below them is the sequence,
+e.g. `D → B → C → F1a → … → F1b → A`. A crossing appears **twice**, since the
+track passes through it twice: `F1a` is the first pass through crossing 1 and
+`F1b` the second.
+
+## Project layout
+
+| file | what lives there |
+|---|---|
+| `src/core/pieces.ts` | The six pieces. **The one file to edit if a measurement is wrong.** |
+| `src/core/math.ts` | Lattice maths and the 24 orientations |
+| `src/core/tables.ts` | Precomputed placements as integer cell-key offsets |
+| `src/core/search.ts` | The loop search |
+| `src/core/track.ts` | Placement, collision, and the independent `validate()` |
+| `src/ui/pieceGeometry.ts` | Real swept piece shapes for the viewer |
+| `src/ui/trainGeometry.ts` | The loco |
+| `scripts/cli.ts` | Headless generator and the geometry self-test |
+
+## Deploying
+
+Configured for Netlify in `netlify.toml`, so there is nothing to fill in in the
+dashboard — connect the repository and it picks up the build command, the publish
+directory, the Node version and the headers.
+
+```bash
+# or, without wiring up the repo:
+npm run build
+npx netlify deploy --prod --dir=dist
+```
+
+It is a fully static site. The search runs in a Web Worker in the browser, so
+there is no backend, nothing to scale, and it works on the free tier. Two things
+follow from that:
+
+- **Saved tracks live in the browser's local storage**, not on a server. They do
+  not sync between devices, and clearing site data loses them. Export/import
+  would need adding if that matters.
+- **`npm run build` type-checks first**, so a type error fails the deploy rather
+  than shipping.
+
+The bundle is split so that shipping a change to the app does not invalidate
+three.js for anyone who has already visited:
+
+| chunk | gzipped |
+|---|---|
+| app | 9 kB |
+| react | 45 kB |
+| three | 124 kB |
+| search worker | 11 kB raw |
 
 ## The model
 

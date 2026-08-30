@@ -1,7 +1,9 @@
 import type { GenOptions, TrackStats } from './search';
 import type { Step } from './track';
 
-const KEY = '3dtracks.library.v1';
+const KEY = 'railcubes.library.v1';
+/** the app used to be called "3D Tracks" - do not strand tracks saved back then */
+const LEGACY_KEY = '3dtracks.library.v1';
 
 export interface SavedTrack {
   id: string;
@@ -16,7 +18,7 @@ export interface SavedTrack {
 
 export function loadLibrary(): SavedTrack[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as SavedTrack[]) : [];

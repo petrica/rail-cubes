@@ -1,5 +1,6 @@
 {
-  "name": "3dtracks",
+  "name": "rail-cubes",
+  "description": "Track generator for Rail Cubes / Creative Rail Cubes / DIY Cube Track sets",
   "private": true,
   "version": "0.1.0",
   "type": "module",

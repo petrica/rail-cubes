@@ -1,0 +1,36 @@
+# Netlify configuration for Rail Cubes.
+# Plain static Vite build - no functions, no server-side anything.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  # Pinned so a Netlify default bump cannot change the build under us.
+  NODE_VERSION = "22"
+
+# Single page app: every path serves index.html. There are no client-side
+# routes today, but this keeps a shared or typed URL from 404ing.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Vite fingerprints everything in /assets, so it can be cached forever.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# The entry document must not be cached, or a deploy will not reach anyone
+# who has already visited.
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"

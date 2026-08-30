@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "3dtracks",
+      "name": "rail-cubes",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 5175

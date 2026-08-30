@@ -13,7 +13,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <h1>3D Tracks</h1>
+        <h1>Rail Cubes</h1>
         <nav>
           <button className={tab === 'library' ? 'on' : ''} onClick={() => setTab('library')}>
             Library {tracks.length ? `(${tracks.length})` : ''}
