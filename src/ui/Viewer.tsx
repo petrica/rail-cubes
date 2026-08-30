@@ -4,6 +4,7 @@ import { PIECES } from '../core/pieces';
 import { bbox, expand, railPath, type Step } from '../core/track';
 import { ROTS, type V3 } from '../core/math';
 import { pieceGeometries } from './pieceGeometry';
+import { buildTrain } from './trainGeometry';
 
 /**
  * Our world is Z-up; three.js is Y-up. (x,y,z) -> (x, z, -y) is a proper
@@ -125,16 +126,8 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
       root.add(tube);
     }
 
-    // train
-    const train = new THREE.Mesh(
-      new THREE.BoxGeometry(0.72, 0.72, 0.72),
-      new THREE.MeshLambertMaterial({ color: 0x0f172a, emissive: 0x0a2a3a }),
-    );
-    const trainEdges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.74, 0.74, 0.74)),
-      new THREE.LineBasicMaterial({ color: 0x67e8f9, linewidth: 2 }),
-    );
-    train.add(trainEdges);
+    const train = buildTrain();
+    train.matrixAutoUpdate = false;
     root.add(train);
 
     // ground grid, just under the lowest cube
@@ -207,9 +200,19 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
       const s = state.current;
       if (s.running && path.length) t = (t + dt * s.speed * 0.06) % 1;
       if (path.length) {
-        const i = Math.floor(t * path.length) % path.length;
-        const sample = path[Math.min(path.length - 1, Math.max(0, i))];
-        train.position.copy(toThree(sample.p)).addScaledVector(toThree(sample.up), 0.5);
+        const i = Math.min(path.length - 1, Math.max(0, Math.floor(t * path.length) % path.length));
+        const sample = path[i];
+        const next = path[(i + 1) % path.length];
+        const pos = toThree(sample.p);
+        const up = toThree(sample.up).normalize();
+        const fwd = toThree(next.p).sub(pos);
+        if (fwd.lengthSq() > 1e-9) {
+          // square the heading against the rail normal, then build the basis:
+          // local +X is the nose, +Y is the train's left, +Z is up
+          fwd.addScaledVector(up, -fwd.dot(up)).normalize();
+          const left = up.clone().cross(fwd).normalize();
+          train.matrix.makeBasis(fwd, left, up).setPosition(pos);
+        }
       }
       plasticGroup.visible = s.showPlastic;
       sweepGroup.visible = s.showSweep;

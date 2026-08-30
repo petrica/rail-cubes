@@ -9,6 +9,10 @@ npm run dev      # app on http://localhost:5175
 npm run verify   # geometry self-test + generate & validate 20 tracks
 ```
 
+Note that searches are several times slower under `npm run dev` than in a built
+app — the worker runs as unbundled modules there. Judge speed from
+`npm run build && npm run preview`, where a generate is typically 1–2s.
+
 ## The model
 
 **World frame.** Right-handed, **+Z is up**. Cells are unit cubes centred on
@@ -122,6 +126,26 @@ Measured over 12 generated tracks, that corner is occupied by another piece in
 2 cases out of 127 — 1.6%. Exact collision would mean rasterising each piece and
 the train's swept volume into a 4×4×4 sub-grid per cube and running the search on
 bitsets: roughly 5–10x slower for that 1.6%. Not worth it yet.
+
+## The train
+
+`src/ui/trainGeometry.ts` builds the loco as one parametric loft: a rounded
+cross-section swept tail to nose, shrinking to a point at each end — towards a
+nose point set *below* mid height, so the front droops like the real cab. Shaping
+roof and underside independently is the obvious approach and it is wrong: it
+folds the surface back on itself around the nose.
+
+The livery — wraparound windscreen, three side windows a side, red over blue
+flank stripes — is **painted into the body with per-face colours**, not floated
+over it as offset decals. Offset decals fight the bodywork and vanish wherever
+the surface normal misbehaves (the superellipse flips its tangent below the
+waistline, which quietly buried the blue stripe inside the body). Painting the
+same grid the body is built from cannot fail that way, and every boundary lands
+exactly on a grid line, so the edges come out clean.
+
+One quirk worth remembering if you retune the stripes: **t is not linear in
+height**. The section barely drops near the waistline, so the lower band needs
+roughly twice the angular span of the upper one to look the same width.
 
 ## Correcting the geometry
 
