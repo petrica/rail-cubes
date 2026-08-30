@@ -196,7 +196,7 @@ export function Generator({ onSave }: { onSave: (t: SavedTrack) => void }) {
         )}
 
         <footer className="readout">
-          <p className="note">{note} <span className="hint">Drag the model to rotate it.</span></p>
+          <p className="note">{note} <span className="hint">Drag to rotate, scroll or use the buttons to zoom.</span></p>
           {result && (
             <>
               <div className="chips">

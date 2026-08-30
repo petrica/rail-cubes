@@ -46,6 +46,9 @@ interface Props {
 
 export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  /** set by the scene effect so the on-screen buttons can drive the camera */
+  const zoomBy = useRef<(factor: number) => void>(() => {});
+  const fit = useRef<() => void>(() => {});
   const state = useRef({ running, speed, showSweep, showPlastic });
   state.current = { running, speed, showSweep, showPlastic };
 
@@ -167,8 +170,11 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
     (grid.material as THREE.Material).opacity = 0.5;
     root.add(grid);
 
-    // ---- camera: orbit by drag, no zoom -----------------------------------
-    const radius = Math.max(6, Math.hypot(box.size[0], box.size[1], box.size[2]) * 1.9);
+    // ---- camera: orbit by drag, zoom by wheel or buttons -------------------
+    const fitRadius = Math.max(6, Math.hypot(box.size[0], box.size[1], box.size[2]) * 1.9);
+    const minRadius = 2;
+    const maxRadius = fitRadius * 3;
+    let radius = fitRadius;
     let yaw = 0.85;
     let pitch = 0.62;
     const place = () => {
@@ -180,6 +186,21 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
       camera.lookAt(0, 0, 0);
     };
     place();
+
+    const setRadius = (r: number) => {
+      radius = Math.min(maxRadius, Math.max(minRadius, r));
+      place();
+    };
+    zoomBy.current = (factor) => setRadius(radius * factor);
+    fit.current = () => setRadius(fitRadius);
+
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      // exponential so each notch is the same proportional step, and trackpad
+      // pinch (which arrives as a ctrl-wheel) gets a gentler multiplier
+      setRadius(radius * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)));
+    };
+    renderer.domElement.addEventListener('wheel', wheel, { passive: false });
 
     let dragging = false;
     let lastX = 0;
@@ -277,6 +298,7 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
       renderer.domElement.removeEventListener('pointermove', move);
       renderer.domElement.removeEventListener('pointerup', up);
       renderer.domElement.removeEventListener('pointercancel', up);
+      renderer.domElement.removeEventListener('wheel', wheel);
       renderer.dispose();
       el.removeChild(renderer.domElement);
       scene.traverse((o) => {
@@ -289,5 +311,14 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
     };
   }, [steps]);
 
-  return <div className="viewer" ref={host} />;
+  return (
+    <div className="viewer">
+      <div className="canvas-host" ref={host} />
+      <div className="zoom-controls">
+        <button onClick={() => zoomBy.current(1 / 1.3)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button onClick={() => zoomBy.current(1.3)} title="Zoom out" aria-label="Zoom out">−</button>
+        <button onClick={() => fit.current()} title="Fit to track" aria-label="Fit to track">⤢</button>
+      </div>
+    </div>
+  );
 }
