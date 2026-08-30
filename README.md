@@ -95,6 +95,34 @@ Results are validated independently by `validate()` in `src/core/track.ts`,
 which replays a finished track with plain vector maths and re-checks every
 attachment, every collision, and the closure.
 
+## Piece shapes in the viewer
+
+The viewer draws the real shapes, not boxes. They all come from one rule, in
+`src/ui/pieceGeometry.ts`: **the plastic is a 1x1 cross-section hanging one cube
+below the rail surface** — on the opposite side from the train. Sweep that
+cross-section along each piece's rail centreline and every part falls out:
+
+| piece | rail | swept result |
+|---|---|---|
+| D | straight | a cube with a groove |
+| A / B | radius 1.5, flat | a crescent spanning radius 1.0 to 2.0 |
+| C | radius 1, up points inward | plastic outward, radius 1 to 2 — the wedge |
+| E | radius 1, up points outward | plastic inward, radius 0 to 1 — the quarter-round |
+
+The crescent is self-confirming: at radius 1.0–2.0 its two ends land exactly on
+the midpoints of its 2×2 box's edges, which is precisely where the measured ports
+are. If a real part is slimmer than one cube, change its entry in `THICKNESS` and
+nothing else.
+
+**The shapes are for looking at, not for collision.** The search still works in
+whole cubes, which is wrong in both directions: an A crescent does not really
+fill all three of its cubes (over-claiming, costs tracks), and it does clip a
+sliver of its supposedly-empty corner (under-claiming, could let two parts foul).
+Measured over 12 generated tracks, that corner is occupied by another piece in
+2 cases out of 127 — 1.6%. Exact collision would mean rasterising each piece and
+the train's swept volume into a 4×4×4 sub-grid per cube and running the search on
+bitsets: roughly 5–10x slower for that 1.6%. Not worth it yet.
+
 ## Correcting the geometry
 
 If a piece turns out to be measured wrong, change its row in

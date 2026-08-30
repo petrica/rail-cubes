@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { PIECES } from '../core/pieces';
 import { bbox, expand, railPath, type Step } from '../core/track';
-import type { V3 } from '../core/math';
+import { ROTS, type V3 } from '../core/math';
+import { pieceGeometries } from './pieceGeometry';
 
 /**
  * Our world is Z-up; three.js is Y-up. (x,y,z) -> (x, z, -y) is a proper
@@ -10,6 +11,26 @@ import type { V3 } from '../core/math';
  * because a mirrored render would turn every left curve into a right one.
  */
 const toThree = (v: V3) => new THREE.Vector3(v[0], v[2], -v[1]);
+
+/** The same map as a matrix, for transforming whole meshes. */
+const AXIS = new THREE.Matrix4().set(
+  1, 0, 0, 0,
+  0, 0, 1, 0,
+  0, -1, 0, 0,
+  0, 0, 0, 1,
+);
+
+/** Where a placed piece sits: its lattice rotation and origin, then the axis map. */
+function stepMatrix(step: Step): THREE.Matrix4 {
+  const m = ROTS[step.rot];
+  const local = new THREE.Matrix4().set(
+    m[0][0], m[1][0], m[2][0], step.origin[0],
+    m[0][1], m[1][1], m[2][1], step.origin[1],
+    m[0][2], m[1][2], m[2][2], step.origin[2],
+    0, 0, 0, 1,
+  );
+  return new THREE.Matrix4().multiplyMatrices(AXIS, local);
+}
 
 interface Props {
   steps: Step[];
@@ -56,18 +77,24 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
     ]);
     root.position.sub(centre);
 
+    // one instanced mesh per piece type, using the real swept shapes
     const plasticGroup = new THREE.Group();
-    const cube = new THREE.BoxGeometry(0.9, 0.9, 0.9);
-    const byColour = new Map<string, V3[]>();
-    for (const p of plastic) {
-      const c = PIECES[p.piece].color;
-      (byColour.get(c) ?? byColour.set(c, []).get(c)!).push(p.cell);
+    const geoms = pieceGeometries();
+    const byPiece = new Map<string, Step[]>();
+    for (const step of steps) {
+      if (step.reuse) continue; // a crossing's second pass is the same cube
+      const list = byPiece.get(step.piece);
+      if (list) list.push(step);
+      else byPiece.set(step.piece, [step]);
     }
-    for (const [colour, cells] of byColour) {
-      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colour) });
-      const mesh = new THREE.InstancedMesh(cube, mat, cells.length);
-      const m = new THREE.Matrix4();
-      cells.forEach((cell, i) => mesh.setMatrixAt(i, m.setPosition(toThree(cell))));
+    for (const [id, list] of byPiece) {
+      const def = PIECES[id as keyof typeof PIECES];
+      const mat = new THREE.MeshLambertMaterial({
+        color: new THREE.Color(def.color),
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.InstancedMesh(geoms[def.id], mat, list.length);
+      list.forEach((step, i) => mesh.setMatrixAt(i, stepMatrix(step)));
       mesh.instanceMatrix.needsUpdate = true;
       plasticGroup.add(mesh);
     }
@@ -87,12 +114,12 @@ export function Viewer({ steps, showSweep, showPlastic, running, speed }: Props)
 
     // rail centreline
     const path = railPath(steps, 14);
-    const points = path.map((s) => toThree(s.p).addScaledVector(toThree(s.up), 0.07));
+    const points = path.map((s) => toThree(s.p).addScaledVector(toThree(s.up), -0.05));
     let curve: THREE.CatmullRomCurve3 | null = null;
     if (points.length > 3) {
       curve = new THREE.CatmullRomCurve3(points, true, 'catmullrom', 0.02);
       const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, points.length * 2, 0.07, 10, true),
+        new THREE.TubeGeometry(curve, points.length * 2, 0.075, 10, true),
         new THREE.MeshBasicMaterial({ color: 0xf4f7fb }),
       );
       root.add(tube);
