@@ -1,0 +1,126 @@
+# 3D Tracks
+
+Discovers closed loops that can actually be built from a box of 3D track pieces,
+and shows them in an interactive 3D viewer.
+
+```bash
+npm install
+npm run dev      # app on http://localhost:5175
+npm run verify   # geometry self-test + generate & validate 20 tracks
+```
+
+## The model
+
+**World frame.** Right-handed, **+Z is up**. Cells are unit cubes centred on
+integer coordinates.
+
+**Train state.** Between pieces the train is a *cursor*: a cell, a heading, and
+an "up" (the rail surface normal). Heading and up together are one of the 24
+lattice orientations. Because the connectors are keyed and gendered, attaching a
+given piece to a given cursor has exactly **one** solution — so the search never
+branches on how to orient a piece, only on which piece comes next. Branching
+factor is at most 6.
+
+**Closure.** A loop is valid when the cursor returns to the exact starting cell
+*and* heading *and* up. All three, or the ends do not physically join.
+
+## The pieces
+
+Each piece is authored in one local frame: its own **first plastic cube** at
+`(0,0,0)`, train entering along **+X** with up **+Z**. `next` is where the
+following piece's first cube goes. See `src/core/pieces.ts`.
+
+| | plastic cubes | train sweep | next cube | then heading | rail on |
+|---|---|---|---|---|---|
+| **D** straight | (0,0,0) | (0,0,1) | (1,0,0) | +X | +Z |
+| **A** left | (0,0,0) (1,0,0) (1,1,0) | above each | (1,2,0) | +Y | +Z |
+| **B** right | (0,0,0) (1,0,0) (1,-1,0) | above each | (1,-2,0) | -Y | +Z |
+| **C** climb | (0,0,0) (1,0,0) (1,0,1) | (0,0,1) | (1,0,2) | +Z | -X |
+| **E** drop | (0,0,0) | (0,0,1) (1,0,1) (1,0,0) | (0,0,-1) | -Z | +X |
+| **F** crossing | (0,0,0) | (0,0,1) | (1,0,0), lane 2 (0,1,0) | +X / +Y | +Z |
+
+Arc radii: A and B are **1.5**, centred on the outer corner of the empty cell of
+their 2×2. C and E are both **1** — C has its plastic *outside* the curve and the
+train rides the inner corner, E has its plastic *inside* and the train swings
+round the outside. That is the only real difference between them.
+
+Two consequences worth remembering:
+
+- A and B leave their fourth corner **genuinely free** — another piece can run
+  through it. C's empty corner is **not free**: that is where the train rides.
+- Four C's close into a vertical circle on their own; four A's close into a flat
+  one. Both are checked by `npm run verify`.
+
+### Collision rules
+
+| | |
+|---|---|
+| plastic ∩ plastic | forbidden |
+| plastic ∩ sweep | forbidden |
+| sweep ∩ sweep | **allowed** — one train, same air used at different times |
+
+## The search
+
+Randomised backtracking, restarted many times, each attempt committed to an
+exact loop length. Committing to a length turns three admissible bounds into
+hard tests at every node:
+
+1. **Distance** — the L1 distance back to the start must be within the reach the
+   remaining steps can still deliver.
+2. **Rotation** — the remaining turn pieces must be able to compose back to the
+   identity orientation, or the loop can never join up. Precomputed by BFS over
+   the 24-element rotation group.
+3. **Parity** — when the turn budget is fixed, a leftover of the wrong parity can
+   never reach the identity (see below).
+
+Two regimes need two strategies, and neither works in the other's place:
+
+- **Short loops** pick freely from the whole box. There is plenty of choice and
+  the length bound alone keeps the search tight.
+- **Long loops** draw a *sub-inventory of exactly the target size* and solve
+  "use all of these". A fixed multiset depletes as the search descends, which
+  keeps the bounds biting the whole way down; picking freely from 66 pieces for
+  a 45-piece loop is effectively unsearchable. The sub-inventory is drawn by
+  shape — turn fraction, yaw/pitch split, left/right balance — because a
+  piece-by-piece random draw produces lopsided multisets that never close.
+
+A first cheap pass always runs at the shortest lengths, so Generate returns
+*something* even when the ambitious pass comes up empty.
+
+Placement itself is table-driven (`src/core/tables.ts`): every piece in every
+orientation is precomputed as integer cell-key offsets, so the inner loop is
+adds and set lookups with no allocation.
+
+Results are validated independently by `validate()` in `src/core/track.ts`,
+which replays a finished track with plain vector maths and re-checks every
+attachment, every collision, and the closure.
+
+## Correcting the geometry
+
+If a piece turns out to be measured wrong, change its row in
+`src/core/pieces.ts` and nothing else — the tables, the search, the renderer and
+the validator all derive from it. `npm run verify` will tell you immediately if
+the circles stop closing.
+
+## Known results for the box
+
+The box is 9 A, 8 B, 10 C, 34 D, 3 E, 2 F — 66 pieces.
+
+- **All 64 non-crossing pieces close into a single loop**, found in well under a
+  second (`11x10x18`).
+- **The crossing works.** A 39-piece loop that runs through an F twice validates
+  fine. It needs four same-handed turns per lobe of the figure-eight, which this
+  box can supply.
+- **Using literally everything, crossings included, was not found** — 65 or 66
+  pieces defeated ~25s of search per seed. Not proven impossible, just hard: the
+  track has to come back through each crossing cube in exactly the right cell,
+  heading and roll, twice over.
+
+### The parity rule
+
+A quarter-turn is an odd element of the cube's rotation group, so **a closed loop
+always uses an even number of turn pieces**. Any inventory with an odd count of
+A+B+C+E can never close, and the app says so instantly instead of searching. The
+same fact is a prune inside the search: whenever the turn budget is fixed, a
+remaining count of the wrong parity is cut immediately, which halves the tree at
+every node.
